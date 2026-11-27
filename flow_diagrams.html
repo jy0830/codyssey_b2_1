@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>가계부 실행 흐름</title>
+<style>
+  :root {
+    --bg: #f4f5f7;
+    --surface: #ffffff;
+    --fg: #1c2127;
+    --muted: #5c6672;
+    --accent: #2f6f4f;
+    --accent-soft: #e3efe8;
+    --border: #d9dde3;
+    --code-bg: #eef0f3;
+    --paper: #fbfbfa;
+    --paper-border: #d9dde3;
+    --font-display: "Space Grotesk", system-ui, sans-serif;
+    --font-body: "Inter", system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171c;
+      --surface: #1b1f26;
+      --fg: #e6e9ed;
+      --muted: #9aa4b0;
+      --accent: #6fcf97;
+      --accent-soft: #223029;
+      --border: #2b313a;
+      --code-bg: #232831;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font-body); line-height: 1.6; }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 40px max(16px, env(safe-area-inset-left, 0px)) 72px; }
+
+  header.page { border-bottom: 2px solid var(--accent); padding-bottom: 20px; margin-bottom: 8px; }
+  .eyebrow { font-family: var(--font-mono); font-size: .72rem; letter-spacing: .18em; text-transform: uppercase; color: var(--accent); margin: 0 0 10px; }
+  h1 { font-family: var(--font-display); font-weight: 600; font-size: clamp(1.7rem, 4vw, 2.5rem); margin: 0; letter-spacing: -.01em; }
+  .sub { color: var(--muted); margin: 10px 0 0; max-width: 62ch; }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 22px 0 8px; }
+  .legend span { font-family: var(--font-mono); font-size: .72rem; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); background: var(--surface); }
+
+  section.case { margin-top: 44px; }
+  .case-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .case-tag { font-family: var(--font-mono); font-size: .78rem; font-weight: 700; color: #fff; background: var(--accent); padding: 3px 9px; border-radius: 6px; }
+  h2 { font-family: var(--font-display); font-weight: 600; font-size: 1.35rem; margin: 0; letter-spacing: -.01em; }
+  .cmd { font-family: var(--font-mono); font-size: .82rem; color: var(--fg); background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin: 12px 0 0; display: block; overflow-x: auto; white-space: nowrap; }
+  .purpose { color: var(--muted); margin: 10px 0 0; }
+
+  .diagram { background: var(--paper); border: 1px solid var(--paper-border); border-radius: 12px; padding: 14px; margin-top: 16px; overflow-x: auto; }
+  .diagram pre.mermaid { margin: 0; min-width: 540px; background: transparent; }
+
+  .notes { list-style: none; padding: 0; margin: 16px 0 0; display: flex; flex-direction: column; gap: 10px; }
+  .notes li { position: relative; padding-left: 20px; }
+  .notes li::before { content: "→"; position: absolute; left: 0; color: var(--accent); font-weight: 700; }
+  .notes code, .inline-code { font-family: var(--font-mono); font-size: .86em; background: var(--code-bg); padding: 1px 6px; border-radius: 5px; }
+  .why { background: var(--accent-soft); border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; padding: 12px 16px; margin-top: 14px; color: var(--fg); }
+  .why b { font-family: var(--font-display); }
+
+  footer { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--border); color: var(--muted); font-size: .85rem; }
+</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400;700&display=swap">
+</head>
+<body>
+<div class="wrap">
+  <header class="page">
+    <p class="eyebrow">budget_app · 실행 흐름</p>
+    <h1>가계부 케이스별 시퀀스 다이어그램</h1>
+    <p class="sub">명령 하나가 들어오면 계층(CLI → 서비스 → 저장소 → 파일)을 어떻게 오가는지, 핵심 5개 케이스의 시작~끝 흐름을 따라갑니다.</p>
+    <div class="legend">
+      <span>actor 사용자</span>
+      <span>main()</span>
+      <span>cmd_* (CLI)</span>
+      <span>BudgetService</span>
+      <span>Repository / Store</span>
+      <span>*.jsonl 파일</span>
+    </div>
+  </header>
+
+  <section class="case">
+    <div class="case-head"><span class="case-tag">공통</span><h2>모든 명령의 시작 흐름</h2></div>
+    <code class="cmd">python -m budget_app &lt;명령&gt; &lt;옵션&gt;</code>
+    <p class="purpose">어떤 명령이든 반드시 거치는 부트스트랩. 여기서 파서·서비스·저장소가 준비되고, 예외/종료코드 처리의 틀이 잡힙니다.</p>
+    <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+    autonumber
+    actor U as 사용자
+    participant M as main()
+    participant P as argparse
+    participant S as BudgetService
+    participant ST as 저장소 3종
+    U->>M: 명령 실행
+    M->>P: build_parser() → parse_args()
+    P-->>M: args (command, 옵션)
+    M->>S: BudgetService(data_dir)
+    S->>ST: 폴더 생성 + 저장소 초기화
+    Note over ST: 카테고리 파일 없으면 기본값 자동 생성
+    M->>M: try handlers[command]()
+    Note over M: 정상→return 0 / 예외→[오류]+[힌트], return 1
+</pre></div>
+    <div class="why"><b>왜:</b> 검증·로직은 각 계층에서 예외를 <b>던지기만</b> 하고, 최종 처리는 <span class="inline-code">main()</span>의 try/except 한 곳에 모읍니다. 이것이 "스택트레이스 금지 + 종료코드" 요구사항을 만족시키는 중심 구조입니다.</div>
+  </section>
+
+  <section class="case">
+    <div class="case-head"><span class="case-tag">A</span><h2>add — 거래 추가 (쓰기 + 검증)</h2></div>
+    <code class="cmd">python -m budget_app add</code>
+    <p class="purpose">대화형으로 필드를 받아 검증 후 저장. 검증 실패 시 즉시 오류로 빠지는 분기를 함께 봅니다.</p>
+    <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+    autonumber
+    actor U as 사용자
+    participant C as cmd_add
+    participant V as validate_*
+    participant S as Service
+    participant R as TxRepository
+    participant F as transactions.jsonl
+    U->>C: 날짜/타입/카테고리/금액 입력
+    C->>V: validate_date/type/amount
+    alt 형식 오류
+        V-->>C: raise ValidationError
+        C-->>U: [오류]+[힌트], exit 1
+    else 통과
+        C->>S: categories.exists(category)?
+        S-->>C: 등록 여부
+        C->>R: next_id() (기존 최대+1)
+        R->>F: stream()으로 스캔
+        C->>R: append(Transaction)
+        R->>F: "a" 모드로 한 줄 추가
+        C-->>U: [저장 완료] id=TX-000012
+    end
+</pre></div>
+    <ul class="notes">
+      <li>검증은 <code>models.py</code>에 모여 add·import가 <b>같은 규칙 재사용</b>.</li>
+      <li><code>append</code>는 <code>"a"</code> 모드라 기존 데이터를 건드리지 않고 한 줄만 추가.</li>
+      <li>id·저장은 저장소 담당 → CLI는 "무엇을"만 알고 "어떻게 저장"은 모름.</li>
+    </ul>
+  </section>
+
+  <section class="case">
+    <div class="case-head"><span class="case-tag">B</span><h2>list — 조회 (제너레이터 + 데코레이터)</h2></div>
+    <code class="cmd">python -m budget_app list --limit 3</code>
+    <p class="purpose">파일을 한 줄씩 흘려보내는 스트리밍과, 그 함수에 덧씌워진 데코레이터가 언제 개입하는지 확인합니다.</p>
+    <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+    autonumber
+    actor U as 사용자
+    participant C as cmd_list
+    participant S as Service.recent
+    participant D as @log_time
+    participant R as stream()
+    participant F as transactions.jsonl
+    U->>C: list --limit 3
+    C->>S: recent(3)
+    S->>D: stream() 호출
+    activate D
+    Note over D: 타이머 시작 (wrapper)
+    D->>R: 원본 stream() 실행
+    loop 파일의 각 줄
+        R->>F: 한 줄 읽기
+        F-->>R: JSON 1건
+        R-->>S: yield Transaction
+    end
+    Note over D: finally 경과시간 로그
+    deactivate D
+    S->>S: 최신순 정렬 후 [:3]
+    S-->>C: 거래 3건
+    C-->>U: 한 줄씩 출력
+</pre></div>
+    <ul class="notes">
+      <li><code>yield</code>라서 10만 건이어도 <b>한 건씩</b> 흘러 메모리 사용이 일정.</li>
+      <li>데코레이터는 <code>stream()</code>을 <b>안 고치고</b> 시간 측정을 덧붙인 실제 사례.</li>
+      <li>단, <code>recent()</code>는 정렬 때문에 결국 모읍니다 — <b>스트리밍 이점은 <code>search</code>에서 더 큼</b>.</li>
+    </ul>
+  </section>
+
+  <section class="case">
+    <div class="case-head"><span class="case-tag">C</span><h2>summary — 월별 집계 + 예산</h2></div>
+    <code class="cmd">python -m budget_app summary --month 2024-01 --top 3</code>
+    <p class="purpose">두 저장소(거래 + 예산)를 묶어 계산하고, "계산(서비스)"과 "표시(CLI)"가 나뉘는 지점을 봅니다.</p>
+    <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+    autonumber
+    actor U as 사용자
+    participant C as cmd_summary
+    participant S as Service.summary
+    participant R as TxRepository
+    participant B as BudgetStore
+    U->>C: summary --month 2024-01
+    C->>S: summary("2024-01", 3)
+    S->>R: stream() → 해당 월만 필터
+    alt 데이터 없음
+        S-->>C: {empty: True}
+        C-->>U: [데이터 없음]
+    else 데이터 있음
+        S->>S: 수입/지출/잔액 합계
+        S->>S: 카테고리별 지출 TOP N
+        S->>B: get("2024-01") 예산 조회
+        B-->>S: 예산 금액 or None
+        S-->>C: 집계 dict
+        C->>C: 사용률 계산, 초과 시 경고
+        C-->>U: 요약 + TOP N 출력
+    end
+</pre></div>
+    <ul class="notes">
+      <li>집계·예산 조회는 <b>서비스 계층</b>, 화면 포맷은 <b>CLI</b> — 책임 분리.</li>
+      <li>예산이 <code>None</code>이면 사용률·경고 줄을 아예 건너뜀.</li>
+    </ul>
+  </section>
+
+  <section class="case">
+    <div class="case-head"><span class="case-tag">D</span><h2>delete — 삭제 (원자적 교체)</h2></div>
+    <code class="cmd">python -m budget_app delete --id TX-000003</code>
+    <p class="purpose">과제의 숨은 주제인 "데이터 안전성"의 핵심. 쓰다 죽어도 원본이 안 깨지는 교체 방식을 봅니다.</p>
+    <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+    autonumber
+    actor U as 사용자
+    participant C as cmd_delete
+    participant R as TxRepository.delete
+    participant F as transactions.jsonl
+    participant T as transactions.tmp
+    U->>C: delete --id TX-000003
+    C->>R: delete("TX-000003")
+    R->>F: list(stream()) 전체 로드
+    R->>R: 해당 id 제외한 리스트
+    alt 길이 그대로 (없는 id)
+        R-->>C: False
+        C-->>U: [실패] 없는 데이터
+    else 삭제 대상 있음
+        R->>T: 남은 전체를 임시파일에 기록
+        R->>F: os.replace(tmp, 원본)
+        Note over F,T: OS가 교체를 원자적으로 보장 / 성공 아니면 원본 그대로
+        R-->>C: True
+        C-->>U: [삭제 완료]
+    end
+</pre></div>
+    <div class="why"><b>왜:</b> 원본을 직접 열어 지우며 쓰다 중간에 죽으면 파일이 반쯤 깨집니다. 임시파일에 완성한 뒤 <span class="inline-code">os.replace</span>로 바꾸면 교체가 원자적이라 안전합니다. <b>update도 같은 <code>_rewrite</code> 패턴</b>을 씁니다.</div>
+  </section>
+
+  <section class="case">
+    <div class="case-head"><span class="case-tag">E</span><h2>search — 조건 필터 스트리밍</h2></div>
+    <code class="cmd">python -m budget_app search --category food --q 점심</code>
+    <p class="purpose">지정한 조건만 적용하는 필터와, 제너레이터 표현식으로 스트리밍을 유지하는 방식을 봅니다.</p>
+    <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+    autonumber
+    actor U as 사용자
+    participant C as cmd_search
+    participant S as Service.search
+    participant R as stream()
+    participant F as transactions.jsonl
+    U->>C: search --category food --q 점심
+    C->>S: search(category, q, ...)
+    loop 각 거래 (스트리밍)
+        S->>R: 다음 거래 요청
+        R->>F: 한 줄 읽기
+        F-->>S: Transaction
+        S->>S: match(tx) 조건 검사
+        Note over S: 지정 안 한 조건은 통과
+    end
+    S->>S: 통과분 최신순 정렬
+    S-->>C: 결과 리스트
+    C-->>U: 한 줄씩 (없으면 안내)
+</pre></div>
+    <ul class="notes">
+      <li>조건 기본값이 <code>None</code> → <b>지정한 필터만</b> 적용.</li>
+      <li>검색 로직을 서비스에 모아 <b>export가 그대로 재사용</b> (<code>cmd_export → svc.search</code>).</li>
+    </ul>
+  </section>
+
+  <footer>
+    따라가기 팁: <code class="inline-code">decorators.py</code>의 <code class="inline-code">DEBUG=True</code>로 바꾸고 list를 실행하면 데코레이터 로그가 stderr에 보입니다 · 각 <code class="inline-code">cmd_*</code>에 <code class="inline-code">breakpoint()</code>를 넣으면 CLI→서비스→저장소 이동이 체감됩니다.
+  </footer>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mermaid/10.9.1/mermaid.min.js"></script>
+<script>
+  const dark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  mermaid.initialize({
+    startOnLoad: true,
+    theme: "neutral",
+    sequence: { wrap: true, actorMargin: 32, width: 150, mirrorActors: false }
+  });
+</script>
+</body>
+</html>
